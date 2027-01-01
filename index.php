@@ -1,9 +1,30 @@
+
 <?php
+session_start();
+
+if (!isset($_SESSION['kd_user']) || $_SESSION['role'] !== 'admin') {
+    header("Location: login.php");
+    exit;
+}
+
 include 'db.php';
 
 function totalData($conn, $tabel) {
-    $hasil = mysqli_query($conn, "SELECT COUNT(*) AS total FROM $tabel");
-    if (!$hasil) return 0;
+    $tabelDiizinkan = [
+        'produk', 'kategori', 'brand',
+        'distributor', 'keranjang_belanja', 'pembayaran'
+    ];
+
+    if (!in_array($tabel, $tabelDiizinkan)) {
+        return 0;
+    }
+
+    $hasil = mysqli_query($conn, "SELECT COUNT(*) AS total FROM `$tabel`");
+
+    if (!$hasil) {
+        return 0;
+    }
+
     return mysqli_fetch_assoc($hasil)['total'];
 }
 
@@ -22,489 +43,492 @@ $produk = mysqli_query($conn, "
     ORDER BY produk.kd_produk DESC
     LIMIT 5
 ");
+
+$namaAdmin = $_SESSION['username'] ?? 'Administrator';
 ?>
 
 <!DOCTYPE html>
 <html lang="id">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Shoes Store | Dashboard</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
 
-<style>
-* {
-    margin: 0;
-    padding: 0;
-    box-sizing: border-box;
-}
+    <title>SOLEVA SHOES | Dashboard Admin</title>
 
-body {
-    font-family: 'Segoe UI', Arial, sans-serif;
-    background: #f5f3ef;
-    color: #252525;
-}
+    <!-- Font Awesome -->
+    <link rel="stylesheet"
+          href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
 
-.sidebar {
-    width: 250px;
-    height: 100vh;
-    position: fixed;
-    left: 0;
-    top: 0;
-    background: #191919;
-    color: white;
-    padding: 28px 18px;
-}
+    <!-- AdminLTE 3 -->
+    <link rel="stylesheet"
+          href="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/css/adminlte.min.css">
 
-.logo {
-    font-size: 23px;
-    font-weight: 800;
-    letter-spacing: 1px;
-    margin-bottom: 8px;
-}
+    <style>
+        body {
+            font-family: 'Source Sans Pro', sans-serif;
+        }
 
-.logo span {
-    color: #f5a623;
-}
+        .brand-link {
+            text-align: center;
+            background: #49352c;
+        }
 
-.tagline {
-    font-size: 11px;
-    color: #999;
-    margin-bottom: 38px;
-}
+        .brand-text {
+            font-weight: bold !important;
+            letter-spacing: 2px;
+            color: #f2d5ae;
+        }
 
-.menu-title {
-    color: #888;
-    font-size: 11px;
-    margin: 25px 10px 12px;
-    letter-spacing: 1.5px;
-}
-.sidebar a {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    width: 100%;
-    box-sizing: border-box;
-    gap: 12px;
-    padding: 13px 14px;
-    margin-bottom: 7px;
-    color: #c9c9c9;
-    text-decoration: none;
-    border-radius: 9px;
-    font-size: 14px;
-    white-space: nowrap;
-    transition: .2s;
-}
+        .main-sidebar {
+            background: #49352c;
+        }
 
-.sidebar {
-    width: 250px;
-    height: 100vh;
-    position: fixed;
-    left: 0;
-    top: 0;
-    background: #191919;
-    color: white;
-    padding: 28px 18px;
-    box-sizing: border-box;
-    overflow-y: auto;
-    overflow-x: hidden;
-}
-.sidebar a:hover,
-.sidebar a.active {
-    background: #f5a623;
-    color: #191919;
-    font-weight: 700;
-}
+        .sidebar-dark-primary .nav-sidebar > .nav-item > .nav-link.active {
+            background-color: #b87558;
+            color: white;
+        }
 
-.main {
-    margin-left: 250px;
-    padding: 30px;
-}
+        .sidebar-dark-primary .nav-sidebar > .nav-item > .nav-link {
+            color: #eee4dc;
+        }
 
-.topbar {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 28px;
-}
+        .sidebar-dark-primary .nav-sidebar > .nav-item > .nav-link:hover {
+            background: #735344;
+            color: white;
+        }
 
-.topbar h2 {
-    font-size: 25px;
-}
+        .nav-header {
+            color: #d5a36b !important;
+            font-weight: bold;
+        }
 
-.topbar p {
-    color: #888;
-    font-size: 13px;
-    margin-top: 5px;
-}
+        .content-wrapper {
+            background: #f8f5ef;
+        }
 
-.admin {
-    background: white;
-    padding: 10px 17px;
-    border-radius: 30px;
-    font-size: 13px;
-    font-weight: 600;
-}
+        .content-header h1 {
+            color: #49352c;
+            font-weight: 600;
+        }
 
-.hero {
-    background: #242424;
-    color: white;
-    border-radius: 18px;
-    padding: 35px;
-    min-height: 220px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    overflow: hidden;
-    position: relative;
-}
+        .small-box {
+            border-radius: 8px;
+            box-shadow: 0 3px 10px rgba(0,0,0,.07);
+        }
 
-.hero-content {
-    max-width: 550px;
-    z-index: 1;
-}
+        .small-box .inner h3 {
+            font-weight: bold;
+        }
 
-.hero small {
-    color: #f5a623;
-    font-weight: bold;
-    letter-spacing: 2px;
-}
+        .bg-soleva {
+            background: #b87558 !important;
+            color: white !important;
+        }
 
-.hero h1 {
-    font-size: 32px;
-    margin: 15px 0;
-}
+        .bg-brown {
+            background: #49352c !important;
+            color: white !important;
+        }
 
-.hero p {
-    color: #c9c9c9;
-    line-height: 1.7;
-    font-size: 14px;
-}
+        .bg-gold {
+            background: #d5a36b !important;
+            color: white !important;
+        }
 
-.hero-icon {
-    font-size: 105px;
-    transform: rotate(-18deg);
-    margin-right: 30px;
-}
+        .bg-soft {
+            background: #8c7564 !important;
+            color: white !important;
+        }
 
-.stats {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 18px;
-    margin: 25px 0;
-}
+        .card {
+            border-radius: 8px;
+            border-top: 3px solid #b87558;
+        }
 
-.stat-card {
-    background: white;
-    padding: 22px;
-    border-radius: 14px;
-    box-shadow: 0 3px 12px rgba(0,0,0,.04);
-}
+        .card-title {
+            font-weight: 600;
+            color: #49352c;
+        }
 
-.stat-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-}
+        .table thead th {
+            background: #f5eee6;
+            color: #49352c;
+        }
 
-.stat-icon {
-    width: 42px;
-    height: 42px;
-    display: grid;
-    place-items: center;
-    border-radius: 12px;
-    background: #fff0d5;
-    font-size: 21px;
-}
-
-.stat-card p {
-    color: #888;
-    font-size: 13px;
-    margin-top: 17px;
-}
-
-.stat-card h2 {
-    font-size: 28px;
-    margin-top: 5px;
-}
-
-.section-title {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin: 30px 0 17px;
-}
-
-.section-title h3 {
-    font-size: 19px;
-}
-
-.section-title a {
-    color: #c47b0b;
-    text-decoration: none;
-    font-size: 13px;
-    font-weight: bold;
-}
-
-.content-card {
-    background: white;
-    padding: 22px;
-    border-radius: 15px;
-    overflow-x: auto;
-}
-
-table {
-    width: 100%;
-    border-collapse: collapse;
-    min-width: 550px;
-}
-
-th {
-    text-align: left;
-    padding: 14px;
-    color: #888;
-    font-size: 12px;
-    border-bottom: 1px solid #eee;
-}
-
-td {
-    padding: 15px 14px;
-    border-bottom: 1px solid #f0f0f0;
-    font-size: 13px;
-}
-
-.price {
-    color: #b87914;
-    font-weight: 700;
-}
-
-.badge-stock {
-    background: #e8f6eb;
-    color: #288344;
-    padding: 6px 10px;
-    border-radius: 20px;
-    font-size: 11px;
-}
-
-.empty {
-    text-align: center;
-    color: #999;
-    padding: 25px;
-}
-
-.footer {
-    text-align: center;
-    color: #999;
-    font-size: 12px;
-    margin-top: 35px;
-}
-
-@media(max-width: 950px) {
-    .stats {
-        grid-template-columns: repeat(2, 1fr);
-    }
-}
-
-@media(max-width: 650px) {
-    .sidebar {
-        width: 100%;
-        height: auto;
-        position: relative;
-    }
-
-    .sidebar a {
-        display: inline-flex;
-        padding: 10px;
-    }
-
-    .main {
-        margin-left: 0;
-        padding: 18px;
-    }
-
-    .hero {
-        padding: 25px;
-    }
-
-    .hero h1 {
-        font-size: 24px;
-    }
-
-    .hero-icon {
-        font-size: 60px;
-        margin-right: 0;
-    }
-
-    .stats {
-        grid-template-columns: 1fr 1fr;
-        gap: 10px;
-    }
-
-    .stat-card {
-        padding: 15px;
-    }
-}
-</style>
+        .main-footer {
+            background: white;
+            color: #8b8179;
+        }
+    </style>
 </head>
 
-<body>
+<body class="hold-transition sidebar-mini layout-fixed">
 
-<aside class="sidebar">
+<div class="wrapper">
 
-    <div class="logo">SHOES<span>.</span>STORE</div>
-    <div class="tagline">PREMIUM FOOTWEAR COLLECTION</div>
+    <!-- NAVBAR -->
+    <nav class="main-header navbar navbar-expand navbar-white navbar-light">
 
-    <div class="menu-title">MENU UTAMA</div>
+        <ul class="navbar-nav">
+            <li class="nav-item">
+                <a class="nav-link" data-widget="pushmenu" href="#">
+                    <i class="fas fa-bars"></i>
+                </a>
+            </li>
+        </ul>
 
-    
-<a href="index.php" class="active">🏠 Dashboard</a>
-<a href="produk/index.php">👟 Data Produk</a>
-<a href="katalog/index.php">🛍️ Lihat Katalog</a>
-<a href="kategori/index.php">📂 Data Kategori</a>
-<a href="brand/index.php">🏷️ Data Brand</a>
-<a href="distributor/index.php">🏢 Distributor</a>
+        <ul class="navbar-nav ml-auto">
+            <li class="nav-item">
+                <span class="nav-link">
+                    <i class="fas fa-user-circle"></i>
+                    <?= htmlspecialchars($namaAdmin); ?>
+                </span>
+            </li>
 
+            <li class="nav-item">
+                <a href="logout.php" class="nav-link text-danger"
+                   onclick="return confirm('Apakah Anda yakin ingin logout?')">
+                    <i class="fas fa-sign-out-alt"></i> Logout
+                </a>
+            </li>
+        </ul>
 
-    <div class="menu-title">TRANSAKSI</div>
+    </nav>
 
-    <a href="keranjang/index.php">🛒 Keranjang</a>
-    <a href="pembayaran/index.php">💳 Pembayaran</a>
-    <a href="transaksi/index.php">🧾 Transaksi</a>
+    <!-- SIDEBAR -->
+    <aside class="main-sidebar sidebar-dark-primary elevation-4">
 
-    <div class="menu-title">LAINNYA</div>
+        <a href="index.php" class="brand-link">
+            <span class="brand-text">SOLEVA SHOES</span>
+        </a>
 
-    <a href="laporan/index.php">📊 Laporan</a>
+        <div class="sidebar">
 
-</aside>
+            <!-- ADMIN PROFILE -->
+            <div class="user-panel mt-3 pb-3 mb-3 d-flex">
+                <div class="image">
+                    <i class="fas fa-user-circle fa-2x text-light"></i>
+                </div>
 
-<main class="main">
+                <div class="info">
+                    <a href="#" class="d-block">
+                        <?= htmlspecialchars($namaAdmin); ?>
+                    </a>
+                    <small class="text-light">Administrator</small>
+                </div>
+            </div>
 
-    <div class="topbar">
-        <div>
-            <h2>Dashboard</h2>
-            <p>Selamat datang di halaman pengelolaan Shoes Store.</p>
+            <!-- MENU -->
+            <nav class="mt-2">
+                <ul class="nav nav-pills nav-sidebar flex-column"
+                    data-widget="treeview" role="menu">
+
+                    <li class="nav-header">MENU UTAMA</li>
+
+                    <li class="nav-item">
+                        <a href="index.php" class="nav-link active">
+                            <i class="nav-icon fas fa-tachometer-alt"></i>
+                            <p>Dashboard</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="produk/index.php" class="nav-link">
+                            <i class="nav-icon fas fa-shoe-prints"></i>
+                            <p>Data Produk</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="katalog/index.php" class="nav-link">
+                            <i class="nav-icon fas fa-store"></i>
+                            <p>Lihat Katalog</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="kategori/index.php" class="nav-link">
+                            <i class="nav-icon fas fa-list"></i>
+                            <p>Data Kategori</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="brand/index.php" class="nav-link">
+                            <i class="nav-icon fas fa-tags"></i>
+                            <p>Data Brand</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="distributor/index.php" class="nav-link">
+                            <i class="nav-icon fas fa-truck"></i>
+                            <p>Distributor</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-header">TRANSAKSI</li>
+
+                    <li class="nav-item">
+                        <a href="keranjang/index.php" class="nav-link">
+                            <i class="nav-icon fas fa-shopping-cart"></i>
+                            <p>Keranjang</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="pembayaran/index.php" class="nav-link">
+                            <i class="nav-icon fas fa-credit-card"></i>
+                            <p>Pembayaran</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="transaksi/index.php" class="nav-link">
+                            <i class="nav-icon fas fa-receipt"></i>
+                            <p>Transaksi</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-header">LAINNYA</li>
+
+                    <li class="nav-item">
+                        <a href="laporan/index.php" class="nav-link">
+                            <i class="nav-icon fas fa-chart-bar"></i>
+                            <p>Laporan</p>
+                        </a>
+                    </li>
+
+                </ul>
+            </nav>
+
         </div>
-        <div class="admin">👤 Administrator</div>
+    </aside>
+
+    <!-- CONTENT -->
+    <div class="content-wrapper">
+
+        <div class="content-header">
+            <div class="container-fluid">
+                <div class="row mb-2">
+                    <div class="col-sm-6">
+                        <h1>Dashboard Admin</h1>
+                    </div>
+
+                    <div class="col-sm-6">
+                        <ol class="breadcrumb float-sm-right">
+                            <li class="breadcrumb-item active">
+                                Dashboard
+                            </li>
+                        </ol>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <section class="content">
+            <div class="container-fluid">
+
+                <!-- WELCOME -->
+                <div class="card">
+                    <div class="card-body">
+                        <h4 style="color:#49352c;font-weight:bold;">
+                            Selamat Datang di SOLEVA SHOES!
+                        </h4>
+
+                        <p class="mb-0 text-muted">
+                            Kelola produk, kategori, pelanggan, pembayaran,
+                            dan transaksi toko melalui halaman administrasi.
+                        </p>
+                    </div>
+                </div>
+
+                <!-- STATISTIK -->
+                <div class="row">
+
+                    <div class="col-lg-4 col-6">
+                        <div class="small-box bg-soleva">
+                            <div class="inner">
+                                <h3><?= $total_produk; ?></h3>
+                                <p>Total Produk</p>
+                            </div>
+                            <div class="icon">
+                                <i class="fas fa-shoe-prints"></i>
+                            </div>
+                            <a href="produk/index.php" class="small-box-footer">
+                                Kelola Produk <i class="fas fa-arrow-circle-right"></i>
+                            </a>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-4 col-6">
+                        <div class="small-box bg-brown">
+                            <div class="inner">
+                                <h3><?= $total_kategori; ?></h3>
+                                <p>Total Kategori</p>
+                            </div>
+                            <div class="icon">
+                                <i class="fas fa-list"></i>
+                            </div>
+                            <a href="kategori/index.php" class="small-box-footer">
+                                Kelola Kategori <i class="fas fa-arrow-circle-right"></i>
+                            </a>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-4 col-6">
+                        <div class="small-box bg-gold">
+                            <div class="inner">
+                                <h3><?= $total_brand; ?></h3>
+                                <p>Total Brand</p>
+                            </div>
+                            <div class="icon">
+                                <i class="fas fa-tags"></i>
+                            </div>
+                            <a href="brand/index.php" class="small-box-footer">
+                                Kelola Brand <i class="fas fa-arrow-circle-right"></i>
+                            </a>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-4 col-6">
+                        <div class="small-box bg-soft">
+                            <div class="inner">
+                                <h3><?= $total_distributor; ?></h3>
+                                <p>Total Distributor</p>
+                            </div>
+                            <div class="icon">
+                                <i class="fas fa-truck"></i>
+                            </div>
+                            <a href="distributor/index.php" class="small-box-footer">
+                                Kelola Distributor <i class="fas fa-arrow-circle-right"></i>
+                            </a>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-4 col-6">
+                        <div class="small-box bg-soleva">
+                            <div class="inner">
+                                <h3><?= $total_keranjang; ?></h3>
+                                <p>Total Keranjang</p>
+                            </div>
+                            <div class="icon">
+                                <i class="fas fa-shopping-cart"></i>
+                            </div>
+                            <a href="keranjang/index.php" class="small-box-footer">
+                                Lihat Keranjang <i class="fas fa-arrow-circle-right"></i>
+                            </a>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-4 col-6">
+                        <div class="small-box bg-brown">
+                            <div class="inner">
+                                <h3><?= $total_pembayaran; ?></h3>
+                                <p>Total Pembayaran</p>
+                            </div>
+                            <div class="icon">
+                                <i class="fas fa-credit-card"></i>
+                            </div>
+                            <a href="pembayaran/index.php" class="small-box-footer">
+                                Lihat Pembayaran <i class="fas fa-arrow-circle-right"></i>
+                            </a>
+                        </div>
+                    </div>
+
+                </div>
+
+                <!-- PRODUK TERBARU -->
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title">
+                            <i class="fas fa-shoe-prints mr-2"></i>
+                            Produk Terbaru
+                        </h3>
+
+                        <div class="card-tools">
+                            <a href="produk/index.php"
+                               class="btn btn-sm text-white"
+                               style="background:#b87558;">
+                                Lihat Semua
+                            </a>
+                        </div>
+                    </div>
+
+                    <div class="card-body table-responsive p-0">
+                        <table class="table table-hover text-nowrap">
+
+                            <thead>
+                                <tr>
+                                    <th>No</th>
+                                    <th>Nama Produk</th>
+                                    <th>Kategori</th>
+                                    <th>Harga Jual</th>
+                                    <th>Stok</th>
+                                </tr>
+                            </thead>
+
+                            <tbody>
+                                <?php if ($produk && mysqli_num_rows($produk) > 0): ?>
+                                    <?php $no = 1; ?>
+
+                                    <?php while ($data = mysqli_fetch_assoc($produk)): ?>
+                                        <tr>
+                                            <td><?= $no++; ?></td>
+
+                                            <td>
+                                                <?= htmlspecialchars($data['nama_produk']); ?>
+                                            </td>
+
+                                            <td>
+                                                <?= htmlspecialchars($data['nm_kategori'] ?? '-'); ?>
+                                            </td>
+
+                                            <td>
+                                                Rp <?= number_format($data['harga_jual'], 0, ',', '.'); ?>
+                                            </td>
+
+                                            <td>
+                                                <span class="badge badge-success">
+                                                    <?= (int)$data['stok']; ?> tersedia
+                                                </span>
+                                            </td>
+                                        </tr>
+                                    <?php endwhile; ?>
+
+                                <?php else: ?>
+                                    <tr>
+                                        <td colspan="5" class="text-center p-4">
+                                            Belum ada produk.
+                                        </td>
+                                    </tr>
+                                <?php endif; ?>
+                            </tbody>
+
+                        </table>
+                    </div>
+                </div>
+
+            </div>
+        </section>
+
     </div>
 
-    <section class="hero">
-        <div class="hero-content">
-            <small>WELCOME TO SHOES STORE</small>
-            <h1>Step Into Your Style.</h1>
-            <p>
-                Kelola koleksi sepatu, produk, transaksi,
-                dan aktivitas toko dengan mudah melalui
-                satu dashboard.
-            </p>
+    <!-- FOOTER -->
+    <footer class="main-footer text-sm">
+        <strong>Copyright &copy; 2026 SOLEVA SHOES.</strong>
+        All rights reserved.
+        <div class="float-right d-none d-sm-inline-block">
+            Admin Panel
         </div>
-        <div class="hero-icon">👟</div>
-    </section>
+    </footer>
 
-    <section class="stats">
+</div>
 
-        <div class="stat-card">
-            <div class="stat-top">
-                <span>📦</span>
-                <div class="stat-icon">👟</div>
-            </div>
-            <p>Total Produk</p>
-            <h2><?= $total_produk; ?></h2>
-        </div>
-
-        <div class="stat-card">
-            <div class="stat-top">
-                <span>📂</span>
-                <div class="stat-icon">📁</div>
-            </div>
-            <p>Total Kategori</p>
-            <h2><?= $total_kategori; ?></h2>
-        </div>
-
-        <div class="stat-card">
-            <div class="stat-top">
-                <span>🏷️</span>
-                <div class="stat-icon">🏷️</div>
-            </div>
-            <p>Total Brand</p>
-            <h2><?= $total_brand; ?></h2>
-        </div>
-
-        <div class="stat-card">
-            <div class="stat-top">
-                <span>🏢</span>
-                <div class="stat-icon">🏢</div>
-            </div>
-            <p>Total Distributor</p>
-            <h2><?= $total_distributor; ?></h2>
-        </div>
-
-        <div class="stat-card">
-            <div class="stat-top">
-                <span>🛒</span>
-                <div class="stat-icon">🛒</div>
-            </div>
-            <p>Keranjang</p>
-            <h2><?= $total_keranjang; ?></h2>
-        </div>
-
-        <div class="stat-card">
-            <div class="stat-top">
-                <span>💳</span>
-                <div class="stat-icon">💳</div>
-            </div>
-            <p>Pembayaran</p>
-            <h2><?= $total_pembayaran; ?></h2>
-        </div>
-
-    </section>
-
-    <div class="section-title">
-        <h3>Produk Terbaru</h3>
-        <a href="produk/index.php">Lihat Semua →</a>
-    </div>
-
-    <div class="content-card">
-        <table>
-            <thead>
-                <tr>
-                    <th>No</th>
-                    <th>Nama Produk</th>
-                    <th>Kategori</th>
-                    <th>Harga Jual</th>
-                    <th>Stok</th>
-                </tr>
-            </thead>
-            <tbody>
-                <?php if ($produk && mysqli_num_rows($produk) > 0) {
-                    $no = 1;
-                    while ($data = mysqli_fetch_assoc($produk)) {
-                ?>
-                <tr>
-                    <td><?= $no++; ?></td>
-                    <td><?= htmlspecialchars($data['nama_produk']); ?></td>
-                    <td><?= htmlspecialchars($data['nm_kategori'] ?? '-'); ?></td>
-                    <td class="price">
-                        Rp <?= number_format($data['harga_jual'], 0, ',', '.'); ?>
-                    </td>
-                    <td>
-                        <span class="badge-stock">
-                            <?= (int)$data['stok']; ?> tersedia
-                        </span>
-                    </td>
-                </tr>
-                <?php } } else { ?>
-                <tr>
-                    <td colspan="5" class="empty">Belum ada produk.</td>
-                </tr>
-                <?php } ?>
-            </tbody>
-        </table>
-    </div>
-
-    <div class="footer">
-        © 2026 Shoes Store. All Rights Reserved.
-    </div>
-
-</main>
+<!-- JAVASCRIPT ADMINLTE -->
+<script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/js/adminlte.min.js"></script>
 
 </body>
 </html>

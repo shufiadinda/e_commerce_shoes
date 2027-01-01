@@ -1,58 +1,74 @@
 
 <?php
+session_start();
+
+if (!isset($_SESSION['kd_user']) || $_SESSION['role'] !== 'admin') {
+    header("Location: ../login.php");
+    exit;
+}
+
 include '../db.php';
 
-// Mengambil tanggal dari form
+// Mengambil filter tanggal
 $tanggal_awal = $_GET['tanggal_awal'] ?? '';
 $tanggal_akhir = $_GET['tanggal_akhir'] ?? '';
 
-// Query dasar
-$sql = "
-    SELECT
-        pembayaran.kd_pembayaran,
-        pembayaran.invoice,
-        pembayaran.tgl_bayar,
-        user.username,
-        COALESCE(
-            SUM(detail_pembayaran.harga_jual * detail_pembayaran.qty),
-            0
-        ) AS total
-    FROM pembayaran
-    LEFT JOIN user
-        ON pembayaran.kd_user = user.kd_user
-    LEFT JOIN detail_pembayaran
-        ON pembayaran.kd_pembayaran = detail_pembayaran.kd_pembayaran
-";
-
-// Filter tanggal
-$filter = [];
-
-if ($tanggal_awal != '' && $tanggal_akhir != '') {
-    $awal = mysqli_real_escape_string($conn, $tanggal_awal);
-    $akhir = mysqli_real_escape_string($conn, $tanggal_akhir);
-
-    $filter[] = "pembayaran.tgl_bayar BETWEEN '$awal' AND '$akhir'";
-} elseif ($tanggal_awal != '') {
-    $awal = mysqli_real_escape_string($conn, $tanggal_awal);
-    $filter[] = "pembayaran.tgl_bayar >= '$awal'";
-} elseif ($tanggal_akhir != '') {
-    $akhir = mysqli_real_escape_string($conn, $tanggal_akhir);
-    $filter[] = "pembayaran.tgl_bayar <= '$akhir'";
+function e($nilai) {
+    return htmlspecialchars((string)$nilai, ENT_QUOTES, 'UTF-8');
 }
 
-if (count($filter) > 0) {
+// Validasi format tanggal
+if ($tanggal_awal !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal_awal)) {
+    $tanggal_awal = '';
+}
+
+if ($tanggal_akhir !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $tanggal_akhir)) {
+    $tanggal_akhir = '';
+}
+
+// Query laporan transaksi
+$sql = "
+    SELECT
+        p.kd_pembayaran,
+        p.invoice,
+        p.tgl_bayar,
+        u.username,
+        COALESCE(SUM(d.harga_jual * d.qty), 0) AS total
+    FROM pembayaran p
+    LEFT JOIN user u ON p.kd_user = u.kd_user
+    LEFT JOIN detail_pembayaran d
+        ON p.kd_pembayaran = d.kd_pembayaran
+";
+
+$filter = [];
+
+if ($tanggal_awal !== '') {
+    $awal = mysqli_real_escape_string($conn, $tanggal_awal);
+    $filter[] = "p.tgl_bayar >= '$awal'";
+}
+
+if ($tanggal_akhir !== '') {
+    $akhir = mysqli_real_escape_string($conn, $tanggal_akhir);
+    $filter[] = "p.tgl_bayar < DATE_ADD('$akhir', INTERVAL 1 DAY)";
+}
+
+if (!empty($filter)) {
     $sql .= " WHERE " . implode(" AND ", $filter);
 }
 
 $sql .= "
-    GROUP BY pembayaran.kd_pembayaran
-    ORDER BY pembayaran.tgl_bayar DESC
+    GROUP BY
+        p.kd_pembayaran,
+        p.invoice,
+        p.tgl_bayar,
+        u.username
+    ORDER BY p.tgl_bayar DESC, p.kd_pembayaran DESC
 ";
 
 $query = mysqli_query($conn, $sql);
 
 if (!$query) {
-    die("Query gagal: " . mysqli_error($conn));
+    die("Gagal mengambil laporan: " . mysqli_error($conn));
 }
 
 $data_laporan = [];
@@ -63,12 +79,16 @@ while ($row = mysqli_fetch_assoc($query)) {
     $total_pendapatan += (float)$row['total'];
 }
 
-// Tahun untuk grafik
+// Tahun grafik
 $tahun_grafik = isset($_GET['tahun'])
     ? (int)$_GET['tahun']
     : (int)date('Y');
 
-// Menyiapkan 12 bulan
+if ($tahun_grafik < 2000 || $tahun_grafik > 2100) {
+    $tahun_grafik = (int)date('Y');
+}
+
+// Nama bulan
 $nama_bulan = [
     'Januari', 'Februari', 'Maret',
     'April', 'Mei', 'Juni',
@@ -78,7 +98,7 @@ $nama_bulan = [
 
 $pendapatan_bulanan = array_fill(0, 12, 0);
 
-// Mengambil total pendapatan setiap bulan
+// Query grafik
 $query_grafik = mysqli_query($conn, "
     SELECT
         MONTH(p.tgl_bayar) AS bulan,
@@ -92,268 +112,695 @@ $query_grafik = mysqli_query($conn, "
 ");
 
 if (!$query_grafik) {
-    die('Grafik gagal dimuat: ' . mysqli_error($conn));
+    die("Grafik gagal dimuat: " . mysqli_error($conn));
 }
 
 while ($grafik = mysqli_fetch_assoc($query_grafik)) {
     $index = (int)$grafik['bulan'] - 1;
+
     if ($index >= 0 && $index < 12) {
         $pendapatan_bulanan[$index] = (float)$grafik['total'];
     }
 }
-
 ?>
 
 <!DOCTYPE html>
 <html lang="id">
 <head>
-<meta charset="UTF-8">
-<title>Laporan Transaksi</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Laporan | SOLEVA SHOES</title>
 
-<style>
-* {
-    box-sizing: border-box;
-}
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/css/adminlte.min.css">
 
-body {
-    margin: 0;
-    padding: 30px;
-    font-family: Arial, sans-serif;
-    background: #f4f5f7;
-    color: #222;
-}
+    <style>
+        body {
+            background: #f8f5ef;
+            font-family: Arial, sans-serif;
+        }
 
-.container {
-    max-width: 1100px;
-    margin: auto;
-}
+        .main-sidebar {
+            background: #49352c;
+        }
 
-h2 {
-    color: #191919;
-}
+        .brand-link {
+            background: #49352c;
+            border-bottom: 1px solid rgba(255,255,255,.1);
+            text-align: center;
+        }
 
-.card {
-    background: white;
-    padding: 22px;
-    border-radius: 12px;
-    margin: 20px 0;
-    box-shadow: 0 2px 10px rgba(0,0,0,.06);
-}
+        .brand-text {
+            color: #fff !important;
+            font-weight: bold !important;
+            letter-spacing: 2px;
+        }
 
-.filter {
-    display: flex;
-    align-items: end;
-    flex-wrap: wrap;
-    gap: 15px;
-}
+        .user-panel {
+            border-bottom: 1px solid rgba(255,255,255,.1) !important;
+        }
 
-.filter-group {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
+        .user-panel .info a {
+            color: #fff;
+        }
 
-input {
-    padding: 11px;
-    border: 1px solid #ddd;
-    border-radius: 7px;
-}
+        .nav-sidebar .nav-link {
+            color: #eee2d9;
+        }
 
-.total {
-    font-size: 25px;
-    font-weight: bold;
-    color: #16a34a;
-}
+        .nav-sidebar .nav-link.active {
+            background: #b87558 !important;
+            color: #fff !important;
+        }
 
-.btn {
-    display: inline-block;
-    padding: 11px 18px;
-    border-radius: 7px;
-    text-decoration: none;
-    color: white;
-    background: #191919;
-    border: none;
-    cursor: pointer;
-}
+        .nav-sidebar .nav-link:hover {
+            background: rgba(255,255,255,.1);
+            color: #fff;
+        }
 
-.btn-reset {
-    background: #777;
-}
+        .content-wrapper {
+            background: #f8f5ef;
+        }
 
-table {
-    width: 100%;
-    border-collapse: collapse;
-    background: white;
-}
+        .content-header h1 {
+            color: #49352c;
+            font-weight: 600;
+        }
 
-th, td {
-    padding: 13px;
-    border-bottom: 1px solid #eee;
-    text-align: left;
-}
+        .card {
+            border-radius: 10px;
+            border-top: 3px solid #b87558;
+            box-shadow: 0 3px 12px rgba(73,53,44,.06);
+        }
 
-th {
-    background: #191919;
-    color: white;
-}
+        .card-title {
+            color: #49352c;
+            font-weight: 600;
+        }
 
-@media(max-width:650px) {
-    body {
-        padding: 12px;
-    }
+        .info-box {
+            border-radius: 10px;
+            box-shadow: 0 3px 12px rgba(73,53,44,.06);
+        }
 
-    .filter {
-        align-items: stretch;
-        flex-direction: column;
-    }
+        .info-box-icon {
+            background: #b87558 !important;
+            color: white !important;
+            border-radius: 8px;
+        }
 
-    .filter-group input {
-        width: 100%;
-    }
+        .form-control:focus {
+            border-color: #b87558;
+            box-shadow: 0 0 0 .1rem rgba(184,117,88,.2);
+        }
 
-    .table-wrap {
-        overflow-x: auto;
-    }
-}
+        .btn-soleva {
+            background: #795b46;
+            color: white;
+        }
 
-@media print {
-    body {
-        background: white;
-        padding: 0;
-    }
+        .btn-soleva:hover {
+            background: #49352c;
+            color: white;
+        }
 
-    .no-print {
-        display: none !important;
-    }
+        .btn-reset {
+            background: #e9dfd5;
+            color: #684b38;
+        }
 
-    .card {
-        box-shadow: none;
-    }
-}
-.grafik-container {
-    background: white;
-    padding: 22px;
-    border-radius: 12px;
-    margin: 20px 0;
-    box-shadow: 0 2px 10px rgba(0,0,0,.06);
-}
+        .btn-print {
+            background: #dce9e2;
+            color: #426b53;
+        }
 
-.grafik-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 15px;
-    margin-bottom: 20px;
-}
+        .table thead th {
+            background: #49352c;
+            color: white;
+            border: none;
+            white-space: nowrap;
+            vertical-align: middle;
+        }
 
-.grafik-header select {
-    padding: 10px;
-    border: 1px solid #ddd;
-    border-radius: 7px;
-}
+        .table td {
+            vertical-align: middle;
+        }
 
-.grafik-area {
-    height: 350px;
-    position: relative;
-}
+        .table tbody tr:hover {
+            background: #faf3eb;
+        }
 
-@media print {
-    .grafik-container {
-        box-shadow: none;
-    }
-}
-</style>
+        .invoice {
+            color: #a85e38;
+            font-weight: 600;
+        }
+
+        .nominal {
+            color: #684b38;
+            font-weight: bold;
+            white-space: nowrap;
+        }
+
+        .grafik-area {
+            height: 330px;
+            position: relative;
+        }
+
+        .main-footer {
+            background: #fff;
+            color: #8c7564;
+            border-top: 1px solid #eee5dc;
+        }
+
+        .report-print-heading {
+            display: none;
+        }
+
+        @media print {
+            @page {
+                size: A4 portrait;
+                margin: 15mm;
+            }
+
+            body {
+                background: white !important;
+                padding: 0 !important;
+                print-color-adjust: exact;
+                -webkit-print-color-adjust: exact;
+            }
+
+            .main-sidebar,
+            .main-header,
+            .main-footer,
+            .content-header,
+            .no-print {
+                display: none !important;
+            }
+
+            .content-wrapper {
+                margin: 0 !important;
+                background: white !important;
+            }
+
+            .content {
+                padding: 0 !important;
+            }
+
+            .card {
+                box-shadow: none !important;
+                border: 1px solid #ddd !important;
+                break-inside: avoid;
+                margin-bottom: 15px;
+            }
+
+            .report-print-heading {
+                display: block !important;
+                text-align: center;
+                margin-bottom: 20px;
+                border-bottom: 2px solid #795b46;
+                padding-bottom: 12px;
+            }
+
+            .summary {
+                display: flex;
+            }
+
+            .summary .col-md-6 {
+                width: 50%;
+            }
+
+            .grafik-area {
+                height: 250px;
+            }
+
+            .table-responsive {
+                overflow: visible !important;
+            }
+
+            table {
+                width: 100% !important;
+                font-size: 10px;
+            }
+
+            th, td {
+                padding: 8px !important;
+                font-size: 10px !important;
+            }
+
+            thead {
+                display: table-header-group;
+            }
+
+            tr {
+                break-inside: avoid;
+            }
+        }
+    </style>
 </head>
 
-<body>
+<body class="hold-transition sidebar-mini">
+<div class="wrapper">
 
-<div class="container">
+    <!-- Navbar -->
+    <nav class="main-header navbar navbar-expand navbar-white navbar-light">
+        <ul class="navbar-nav">
+            <li class="nav-item">
+                <a class="nav-link" data-widget="pushmenu" href="#">
+                    <i class="fas fa-bars"></i>
+                </a>
+            </li>
+        </ul>
 
-    <h2>Laporan Transaksi</h2>
-    <p>Rekapitulasi transaksi SHOES STORE</p>
+        <ul class="navbar-nav ml-auto">
+            <li class="nav-item">
+                <span class="nav-link">
+                    <i class="fas fa-user-circle mr-1"></i>
+                    <?= e($_SESSION['username'] ?? 'Administrator'); ?>
+                </span>
+            </li>
+        </ul>
+    </nav>
 
-    <!-- FILTER TANGGAL -->
-    <div class="card no-print">
+    <!-- Sidebar -->
+    <aside class="main-sidebar elevation-4">
 
-        <h3>Filter Periode Laporan</h3>
+        <a href="../index.php" class="brand-link">
+            <span class="brand-text">SOLEVA SHOES</span>
+        </a>
 
-        <form method="GET" class="filter">
+        <div class="sidebar">
 
-            <div class="filter-group">
-                <label>Tanggal Awal</label>
-                <input
-                    type="date"
-                    name="tanggal_awal"
-                    value="<?= htmlspecialchars($tanggal_awal) ?>"
-                >
+            <div class="user-panel mt-3 pb-3 mb-3 d-flex">
+                <div class="image">
+                    <i class="fas fa-user-circle fa-2x text-light"></i>
+                </div>
+                <div class="info">
+                    <a href="#" class="d-block">
+                        <?= e($_SESSION['username'] ?? 'Administrator'); ?>
+                    </a>
+                    <small class="text-light">Administrator</small>
+                </div>
             </div>
 
-            <div class="filter-group">
-                <label>Tanggal Akhir</label>
-                <input
-                    type="date"
-                    name="tanggal_akhir"
-                    value="<?= htmlspecialchars($tanggal_akhir) ?>"
-                >
+            <nav class="mt-2">
+                <ul class="nav nav-pills nav-sidebar flex-column" data-widget="treeview" role="menu">
+
+                    <li class="nav-item">
+                        <a href="../index.php" class="nav-link">
+                            <i class="nav-icon fas fa-tachometer-alt"></i>
+                            <p>Dashboard</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-header">MENU UTAMA</li>
+
+                    <li class="nav-item">
+                        <a href="../produk/index.php" class="nav-link">
+                            <i class="nav-icon fas fa-shoe-prints"></i>
+                            <p>Data Produk</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="../katalog/index.php" class="nav-link">
+                            <i class="nav-icon fas fa-store"></i>
+                            <p>Lihat Katalog</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="../kategori/index.php" class="nav-link">
+                            <i class="nav-icon fas fa-list"></i>
+                            <p>Data Kategori</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="../brand/index.php" class="nav-link">
+                            <i class="nav-icon fas fa-tags"></i>
+                            <p>Data Brand</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="../distributor/index.php" class="nav-link">
+                            <i class="nav-icon fas fa-truck"></i>
+                            <p>Distributor</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-header">TRANSAKSI</li>
+
+                    <li class="nav-item">
+                        <a href="../keranjang/index.php" class="nav-link">
+                            <i class="nav-icon fas fa-shopping-cart"></i>
+                            <p>Keranjang</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="../pembayaran/index.php" class="nav-link">
+                            <i class="nav-icon fas fa-credit-card"></i>
+                            <p>Pembayaran</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="../transaksi/index.php" class="nav-link">
+                            <i class="nav-icon fas fa-receipt"></i>
+                            <p>Transaksi</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-header">LAINNYA</li>
+
+                    <li class="nav-item">
+                        <a href="index.php" class="nav-link active">
+                            <i class="nav-icon fas fa-chart-bar"></i>
+                            <p>Laporan</p>
+                        </a>
+                    </li>
+
+                    <li class="nav-item">
+                        <a href="../logout.php" class="nav-link">
+                            <i class="nav-icon fas fa-sign-out-alt"></i>
+                            <p>Logout</p>
+                        </a>
+                    </li>
+
+                </ul>
+            </nav>
+        </div>
+    </aside>
+
+    <!-- Content -->
+    <div class="content-wrapper">
+
+        <div class="content-header">
+            <div class="container-fluid">
+                <h1>
+                    <i class="fas fa-chart-bar mr-2"></i>
+                    Laporan Transaksi
+                </h1>
+                <p class="text-muted mb-0">
+                    Rekapitulasi penjualan dan pembayaran SOLEVA SHOES.
+                </p>
             </div>
-
-            <button type="submit" class="btn">
-                Tampilkan Laporan
-            </button>
-
-            <a href="index.php" class="btn btn-reset">
-                Reset
-            </a>
-
-        </form>
-
-    </div>
-
-<!-- GRAFIK PENJUALAN -->
-<div class="grafik-container">
-
-    <div class="grafik-header">
-        <div>
-            <h3>Grafik Penjualan Bulanan</h3>
-            <p>Rekap pendapatan tahun <?= $tahun_grafik ?></p>
         </div>
 
-        <form method="GET" class="no-print">
-            <input type="hidden" name="tanggal_awal"
-                   value="<?= htmlspecialchars($tanggal_awal) ?>">
+        <section class="content">
+            <div class="container-fluid">
 
-            <input type="hidden" name="tanggal_akhir"
-                   value="<?= htmlspecialchars($tanggal_akhir) ?>">
+                <div class="report-print-heading">
+                    <h2>SOLEVA SHOES</h2>
+                    <p>Laporan Transaksi Penjualan</p>
+                </div>
 
-            <label>Tahun: </label>
+                <!-- Filter -->
+                <div class="card no-print">
+                    <div class="card-header">
+                        <h3 class="card-title">
+                            <i class="fas fa-filter mr-2"></i>
+                            Filter Periode Laporan
+                        </h3>
+                    </div>
 
-            <select name="tahun" onchange="this.form.submit()">
-                <?php for ($t = (int)date('Y') - 5; $t <= (int)date('Y') + 1; $t++): ?>
-                    <option value="<?= $t ?>"
-                        <?= $tahun_grafik == $t ? 'selected' : '' ?>>
-                        <?= $t ?>
-                    </option>
-                <?php endfor; ?>
-            </select>
-        </form>
+                    <div class="card-body">
+                        <form method="GET" class="form-row align-items-end">
+
+                            <div class="form-group col-md-3">
+                                <label>Tanggal Awal</label>
+                                <input
+                                    type="date"
+                                    name="tanggal_awal"
+                                    class="form-control"
+                                    value="<?= e($tanggal_awal); ?>"
+                                >
+                            </div>
+
+                            <div class="form-group col-md-3">
+                                <label>Tanggal Akhir</label>
+                                <input
+                                    type="date"
+                                    name="tanggal_akhir"
+                                    class="form-control"
+                                    value="<?= e($tanggal_akhir); ?>"
+                                >
+                            </div>
+
+                            <input
+                                type="hidden"
+                                name="tahun"
+                                value="<?= $tahun_grafik; ?>"
+                            >
+
+                            <div class="form-group col-md-6">
+                                <button type="submit" class="btn btn-soleva mr-2">
+                                    <i class="fas fa-search mr-1"></i>
+                                    Tampilkan Laporan
+                                </button>
+
+                                <a href="index.php" class="btn btn-reset">
+                                    <i class="fas fa-sync-alt mr-1"></i>
+                                    Reset
+                                </a>
+                            </div>
+
+                        </form>
+                    </div>
+                </div>
+
+                <!-- Ringkasan -->
+                <div class="row summary">
+
+                    <div class="col-md-6">
+                        <div class="info-box">
+                            <span class="info-box-icon">
+                                <i class="fas fa-money-bill-wave"></i>
+                            </span>
+                            <div class="info-box-content">
+                                <span class="info-box-text">Total Pendapatan</span>
+                                <span class="info-box-number">
+                                    Rp <?= number_format($total_pendapatan, 0, ',', '.'); ?>
+                                </span>
+                                <small class="text-muted">
+                                    Berdasarkan periode laporan
+                                </small>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-md-6">
+                        <div class="info-box">
+                            <span class="info-box-icon">
+                                <i class="fas fa-receipt"></i>
+                            </span>
+                            <div class="info-box-content">
+                                <span class="info-box-text">Jumlah Transaksi</span>
+                                <span class="info-box-number">
+                                    <?= count($data_laporan); ?>
+                                </span>
+                                <small class="text-muted">
+                                    Transaksi tercatat
+                                </small>
+                            </div>
+                        </div>
+                    </div>
+
+                </div>
+
+                <!-- Grafik -->
+                <div class="card">
+                    <div class="card-header">
+                        <h3 class="card-title">
+                            <i class="fas fa-chart-column mr-2"></i>
+                            Grafik Penjualan Bulanan
+                        </h3>
+
+                        <div class="card-tools no-print">
+                            <form method="GET">
+                                <input
+                                    type="hidden"
+                                    name="tanggal_awal"
+                                    value="<?= e($tanggal_awal); ?>"
+                                >
+
+                                <input
+                                    type="hidden"
+                                    name="tanggal_akhir"
+                                    value="<?= e($tanggal_akhir); ?>"
+                                >
+
+                                <select
+                                    name="tahun"
+                                    class="form-control form-control-sm"
+                                    onchange="this.form.submit()"
+                                >
+                                    <?php
+                                    for (
+                                        $t = (int)date('Y') - 5;
+                                        $t <= (int)date('Y') + 1;
+                                        $t++
+                                    ):
+                                    ?>
+                                        <option
+                                            value="<?= $t; ?>"
+                                            <?= $tahun_grafik == $t ? 'selected' : ''; ?>
+                                        >
+                                            Tahun <?= $t; ?>
+                                        </option>
+                                    <?php endfor; ?>
+                                </select>
+                            </form>
+                        </div>
+                    </div>
+
+                    <div class="card-body">
+                        <div class="grafik-area">
+                            <canvas id="grafikPenjualan"></canvas>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tabel -->
+                <div class="card">
+
+                    <div class="card-header">
+                        <h3 class="card-title">
+                            <i class="fas fa-table mr-2"></i>
+                            Daftar Transaksi
+                        </h3>
+
+                        <div class="card-tools no-print">
+                            <button
+                                type="button"
+                                class="btn btn-print btn-sm"
+                                onclick="cetakLaporan()"
+                            >
+                                <i class="fas fa-print mr-1"></i>
+                                Cetak Laporan
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="card-body table-responsive">
+
+                        <?php if ($tanggal_awal || $tanggal_akhir): ?>
+                            <p class="text-muted small">
+                                Periode:
+                                <?= $tanggal_awal ? e($tanggal_awal) : 'Semua tanggal'; ?>
+                                sampai
+                                <?= $tanggal_akhir ? e($tanggal_akhir) : 'Semua tanggal'; ?>
+                            </p>
+                        <?php endif; ?>
+
+                        <table class="table table-bordered table-hover">
+                            <thead>
+                                <tr>
+                                    <th>No.</th>
+                                    <th>Invoice</th>
+                                    <th>Tanggal</th>
+                                    <th>Pelanggan</th>
+                                    <th>Total Pembayaran</th>
+                                </tr>
+                            </thead>
+
+                            <tbody>
+
+                                <?php if (count($data_laporan) > 0): ?>
+
+                                    <?php $no = 1; ?>
+
+                                    <?php foreach ($data_laporan as $data): ?>
+                                        <tr>
+                                            <td><?= $no++; ?></td>
+
+                                            <td class="invoice">
+                                                <?= e($data['invoice'] ?? '-'); ?>
+                                            </td>
+
+                                            <td>
+                                                <?= e($data['tgl_bayar'] ?? '-'); ?>
+                                            </td>
+
+                                            <td>
+                                                <?= e($data['username'] ?? '-'); ?>
+                                            </td>
+
+                                            <td class="nominal">
+                                                Rp <?= number_format(
+                                                    (float)$data['total'],
+                                                    0,
+                                                    ',',
+                                                    '.'
+                                                ); ?>
+                                            </td>
+                                        </tr>
+                                    <?php endforeach; ?>
+
+                                <?php else: ?>
+
+                                    <tr>
+                                        <td colspan="5" class="text-center text-muted p-4">
+                                            <i class="fas fa-inbox fa-2x mb-2"></i>
+                                            <br>
+                                            Tidak ada transaksi pada periode tersebut.
+                                        </td>
+                                    </tr>
+
+                                <?php endif; ?>
+
+                            </tbody>
+
+                            <?php if (count($data_laporan) > 0): ?>
+                                <tfoot>
+                                    <tr>
+                                        <th colspan="4" class="text-right">
+                                            Total Pendapatan
+                                        </th>
+                                        <th class="nominal">
+                                            Rp <?= number_format(
+                                                $total_pendapatan,
+                                                0,
+                                                ',',
+                                                '.'
+                                            ); ?>
+                                        </th>
+                                    </tr>
+                                </tfoot>
+                            <?php endif; ?>
+
+                        </table>
+                    </div>
+                </div>
+
+                <div class="text-right text-muted small mb-3">
+                    Dicetak pada: <?= date('d-m-Y H:i'); ?>
+                </div>
+
+            </div>
+        </section>
     </div>
 
-    <div class="grafik-area">
-        <canvas id="grafikPenjualan"></canvas>
-    </div>
+    <footer class="main-footer text-center">
+        <strong>SOLEVA SHOES</strong> &copy; <?= date('Y'); ?>.
+        All Rights Reserved.
+    </footer>
 
 </div>
 
+<script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@4.6.2/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/admin-lte@3.2/dist/js/adminlte.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
 <script>
-const bulan = <?= json_encode($nama_bulan) ?>;
-const pendapatan = <?= json_encode($pendapatan_bulanan) ?>;
+const bulan = <?= json_encode($nama_bulan); ?>;
+const pendapatan = <?= json_encode($pendapatan_bulanan); ?>;
 
 const ctx = document.getElementById('grafikPenjualan');
 
-new Chart(ctx, {
+const grafik = new Chart(ctx, {
     type: 'bar',
 
     data: {
@@ -362,8 +809,10 @@ new Chart(ctx, {
         datasets: [{
             label: 'Pendapatan (Rp)',
             data: pendapatan,
-            backgroundColor: '#f59e0b',
-            borderRadius: 7
+            backgroundColor: '#b58a68',
+            hoverBackgroundColor: '#795b46',
+            borderRadius: 7,
+            maxBarThickness: 45
         }]
     },
 
@@ -373,120 +822,59 @@ new Chart(ctx, {
 
         plugins: {
             legend: {
-                display: true
+                labels: {
+                    color: '#684b38'
+                }
+            },
+
+            tooltip: {
+                callbacks: {
+                    label: function(context) {
+                        return 'Rp ' + context.raw.toLocaleString('id-ID');
+                    }
+                }
             }
         },
 
         scales: {
+            x: {
+                ticks: {
+                    color: '#795b46'
+                },
+                grid: {
+                    display: false
+                }
+            },
+
             y: {
                 beginAtZero: true,
                 ticks: {
+                    color: '#795b46',
                     callback: function(value) {
                         return 'Rp ' + value.toLocaleString('id-ID');
                     }
+                },
+                grid: {
+                    color: '#eee7df'
                 }
             }
         }
     }
 });
+
+function cetakLaporan() {
+    grafik.resize();
+    grafik.update('none');
+
+    setTimeout(function() {
+        window.print();
+    }, 300);
+}
+
+window.addEventListener('afterprint', function() {
+    grafik.resize();
+});
 </script>
-
-
-    <!-- TOTAL PENDAPATAN -->
-    <div class="card">
-
-        <p>Total Pendapatan</p>
-
-        <div class="total">
-            Rp <?= number_format($total_pendapatan, 0, ',', '.') ?>
-        </div>
-
-        <p>
-            Jumlah Transaksi:
-            <?= count($data_laporan) ?>
-        </p>
-
-        <?php if ($tanggal_awal || $tanggal_akhir): ?>
-            <p>
-                Periode:
-                <?= $tanggal_awal ? htmlspecialchars($tanggal_awal) : 'Semua' ?>
-                sampai
-                <?= $tanggal_akhir ? htmlspecialchars($tanggal_akhir) : 'Semua' ?>
-            </p>
-        <?php endif; ?>
-
-    </div>
-
-    <!-- TABEL LAPORAN -->
-    <div class="card">
-
-        <div class="no-print" style="margin-bottom:20px;">
-            <button class="btn" onclick="window.print()">
-                Cetak Laporan
-            </button>
-        </div>
-
-        <div class="table-wrap">
-        <table>
-
-            <thead>
-                <tr>
-                    <th>No</th>
-                    <th>Invoice</th>
-                    <th>Tanggal</th>
-                    <th>Pelanggan</th>
-                    <th>Total</th>
-                </tr>
-            </thead>
-
-            <tbody>
-
-            <?php if (count($data_laporan) > 0): ?>
-
-                <?php $no = 1; ?>
-
-                <?php foreach ($data_laporan as $data): ?>
-
-                <tr>
-                    <td><?= $no++ ?></td>
-
-                    <td>
-                        <?= htmlspecialchars($data['invoice'] ?? '-') ?>
-                    </td>
-
-                    <td>
-                        <?= htmlspecialchars($data['tgl_bayar'] ?? '-') ?>
-                    </td>
-
-                    <td>
-                        <?= htmlspecialchars($data['username'] ?? '-') ?>
-                    </td>
-
-                    <td>
-                        Rp <?= number_format((float)$data['total'], 0, ',', '.') ?>
-                    </td>
-                </tr>
-
-                <?php endforeach; ?>
-
-            <?php else: ?>
-
-                <tr>
-                    <td colspan="5" style="text-align:center;">
-                        Tidak ada transaksi pada periode tersebut.
-                    </td>
-                </tr>
-
-            <?php endif; ?>
-
-            </tbody>
-
-        </table>
-        </div>
-
-    </div>
-
-</div>
 
 </body>
 </html>

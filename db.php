@@ -3,7 +3,7 @@
 $host = "localhost";
 $user = "root";
 $password = "";
-$database = "e_commerce_shoes";
+$database = "toko_online";
 
 $conn = mysqli_connect($host, $user, $password, $database);
 

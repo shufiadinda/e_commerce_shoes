@@ -1,22 +1,39 @@
+
 <?php
 session_start();
 include '../db.php';
 
-// Pastikan pengguna sudah login
-if (!isset($_SESSION['kd_user'])) {
+// Pastikan pelanggan sudah login
+if (!isset($_SESSION['kd_user']) || $_SESSION['role'] !== 'user') {
     header("Location: ../login.php");
     exit;
 }
 
 $kd_user = (int) $_SESSION['kd_user'];
 
-if ($_SERVER['REQUEST_METHOD'] !== 'POST' ||
-    !isset($_POST['checkout'])) {
+// Pastikan checkout berasal dari form
+if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !isset($_POST['checkout'])) {
     header("Location: index.php");
     exit;
 }
 
-// Ambil data keranjang milik pengguna
+// Ambil metode pembayaran
+$metode_pembayaran = $_POST['metode_pembayaran'] ?? '';
+
+if (!in_array($metode_pembayaran, ['Transfer Bank', 'COD'], true)) {
+    die("Metode pembayaran tidak valid.");
+}
+
+// Tentukan status pembayaran otomatis
+if ($metode_pembayaran === 'Transfer Bank') {
+    $status_pembayaran = 'Menunggu Konfirmasi';
+} else {
+    $status_pembayaran = 'Belum Dibayar';
+}
+
+$status_pesanan = 'Menunggu Diproses';
+
+// Ambil keranjang pelanggan
 $query = mysqli_query($conn, "
     SELECT
         kb.kd_produk,
@@ -28,8 +45,7 @@ $query = mysqli_query($conn, "
         p.stok,
         p.kd_brand
     FROM keranjang_belanja kb
-    INNER JOIN produk p
-        ON kb.kd_produk = p.kd_produk
+    INNER JOIN produk p ON kb.kd_produk = p.kd_produk
     WHERE kb.kd_user = $kd_user
 ");
 
@@ -42,9 +58,7 @@ if (mysqli_num_rows($query) == 0) {
 }
 
 $items = [];
-$total = 0;
 
-// Periksa stok dan brand setiap produk
 while ($item = mysqli_fetch_assoc($query)) {
 
     if ((int)$item['qty'] <= 0) {
@@ -52,15 +66,18 @@ while ($item = mysqli_fetch_assoc($query)) {
     }
 
     if ((int)$item['stok'] < (int)$item['qty']) {
-        die("Stok produk " . htmlspecialchars($item['nama_produk']) . " tidak mencukupi.");
+        die("Stok produk " .
+            htmlspecialchars($item['nama_produk']) .
+            " tidak mencukupi.");
     }
 
     if (empty($item['kd_brand'])) {
-        die("Brand produk " . htmlspecialchars($item['nama_produk']) . " belum diisi.");
+        die("Brand produk " .
+            htmlspecialchars($item['nama_produk']) .
+            " belum diisi.");
     }
 
     $items[] = $item;
-    $total += $item['harga_jual'] * $item['qty'];
 }
 
 // Mulai transaksi database
@@ -71,11 +88,18 @@ try {
     $invoice = "INV-" . date("YmdHis") . "-" . $kd_user;
     $tgl_bayar = date("Y-m-d");
 
-    // Simpan data pembayaran
+    // Simpan pembayaran dan status
     $stmt = mysqli_prepare($conn, "
         INSERT INTO pembayaran
-        (invoice, tgl_bayar, kd_user)
-        VALUES (?, ?, ?)
+        (
+            invoice,
+            tgl_bayar,
+            kd_user,
+            metode_pembayaran,
+            status_pembayaran,
+            status_pesanan
+        )
+        VALUES (?, ?, ?, ?, ?, ?)
     ");
 
     if (!$stmt) {
@@ -84,10 +108,13 @@ try {
 
     mysqli_stmt_bind_param(
         $stmt,
-        "ssi",
+        "ssisss",
         $invoice,
         $tgl_bayar,
-        $kd_user
+        $kd_user,
+        $metode_pembayaran,
+        $status_pembayaran,
+        $status_pesanan
     );
 
     if (!mysqli_stmt_execute($stmt)) {
@@ -97,7 +124,7 @@ try {
     $kd_pembayaran = mysqli_insert_id($conn);
     mysqli_stmt_close($stmt);
 
-    // Simpan detail setiap produk
+    // Simpan detail pembayaran
     $detail = mysqli_prepare($conn, "
         INSERT INTO detail_pembayaran
         (
@@ -116,6 +143,7 @@ try {
         throw new Exception(mysqli_error($conn));
     }
 
+    // Kurangi stok
     $stok_stmt = mysqli_prepare($conn, "
         UPDATE produk
         SET stok = stok - ?
@@ -168,7 +196,7 @@ try {
     mysqli_stmt_close($detail);
     mysqli_stmt_close($stok_stmt);
 
-    // Hapus keranjang pengguna setelah berhasil
+    // Hapus keranjang
     $hapus = mysqli_prepare($conn, "
         DELETE FROM keranjang_belanja
         WHERE kd_user = ?
@@ -186,17 +214,20 @@ try {
 
     mysqli_stmt_close($hapus);
 
+    // Simpan transaksi
     mysqli_commit($conn);
 
     echo "<script>
         alert('Checkout berhasil! Invoice: $invoice');
-        window.location.href = '../transaksi/index.php';
+        window.location.href = '../pesanan.php';
     </script>";
+    exit;
 
 } catch (Exception $e) {
 
     mysqli_rollback($conn);
 
-    die("Checkout gagal: " . htmlspecialchars($e->getMessage()));
+    die("Checkout gagal: " .
+        htmlspecialchars($e->getMessage()));
 }
 ?>

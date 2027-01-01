@@ -2,3 +2,9 @@ db.php
 db2.php
 .env
 .env.*
+# File pribadi pelanggan
+uploads/bukti_transfer/*
+uploads/user/*
+
+# File ZIP AdminLTE
+AdminLTE-3.2.0.zip
